@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Snake</title>
+    <style>
+        :root {
+            --bg-color: #0f0f13;
+            --grid-color: rgba(255, 255, 255, 0.05);
+            --snake-head: #00ffcc;
+            --snake-body: #00b38f;
+            --food-color: #ff0055;
+            --text-color: #ffffff;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            touch-action: none; /* Запобігає скролу на мобільних під час свайпів */
+        }
+
+        #ui-container {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            max-width: 400px;
+            margin-bottom: 15px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+        }
+
+        canvas {
+            background-color: #1a1a24;
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.2), inset 0 0 20px rgba(0, 0, 0, 0.5);
+            border: 2px solid #333;
+            border-radius: 8px;
+            image-rendering: pixelated;
+        }
+
+        #game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(15, 15, 19, 0.9);
+            padding: 30px;
+            border: 2px solid var(--snake-head);
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+            box-shadow: 0 0 30px rgba(0, 255, 204, 0.4);
+        }
+
+        button {
+            background: var(--snake-head);
+            color: #000;
+            border: none;
+            padding: 10px 20px;
+            font-size: 1rem;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 5px;
+            margin-top: 15px;
+            transition: all 0.2s;
+        }
+
+        button:hover {
+            box-shadow: 0 0 15px var(--snake-head);
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <div>Рахунок: <span id="score">0</span></div>
+        <div>Рекорд: <span id="high-score">0</span></div>
+    </div>
+
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+
+    <div id="game-over">
+        <h2>ГРА ЗАКІНЧЕНА</h2>
+        <p>Ваш рахунок: <span id="final-score">0</span></p>
+        <button onclick="resetGame()">Спробувати знову</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const highScoreElement = document.getElementById('high-score');
+        const gameOverScreen = document.getElementById('game-over');
+        const finalScoreElement = document.getElementById('final-score');
+
+        // Налаштування сітки
+        const gridSize = 20;
+        const tileCountX = canvas.width / gridSize;
+        const tileCountY = canvas.height / gridSize;
+
+        // Ігрові змінні
+        let snake = [];
+        let snakeLength = 3;
+        let foodX, foodY;
+        let velocityX = 0;
+        let velocityY = 0;
+        let score = 0;
+        let highScore = localStorage.getItem('snakeHighScore') || 0;
+        let gameLoop;
+        let baseSpeed = 120; // Мілісекунди між кадрами (менше = швидше)
+        let lastRenderTime = 0;
+        let isGameOver = false;
+
+        highScoreElement.innerText = highScore;
+
+        // Ініціалізація гри
+        function initGame() {
+            snake = [];
+            // Початкова позиція (центр)
+            for (let i = 0; i < snakeLength; i++) {
+                snake.push({ x: Math.floor(tileCountX / 2), y: Math.floor(tileCountY / 2) + i });
+            }
+            velocityX = 0;
+            velocityY = -1; // Рух вгору зі старту
+            score = 0;
+            updateScore();
+            spawnFood();
+            isGameOver = false;
+            gameOverScreen.style.display = 'none';
+            requestAnimationFrame(main);
+        }
+
+        // Головний ігровий цикл (використовує requestAnimationFrame для плавності)
+        function main(currentTime) {
+            if (isGameOver) return;
+            requestAnimationFrame(main);
+
+            const secondsSinceLastRender = (currentTime - lastRenderTime);
+            // Розрахунок поточної швидкості (прискорюється зі зростанням рахунку)
+            const currentSpeed = Math.max(50, baseSpeed); 
+
+            if (secondsSinceLastRender < currentSpeed) return;
+            lastRenderTime = currentTime;
+
+            update();
+            draw();
+        }
+
+        // Логіка оновлення стану
+        function update() {
+            // Рух голови
+            const headX = snake[0].x + velocityX;
+            const headY = snake[0].y + velocityY;
+
+            // Перевірка колізій зі стінами (гра закінчується)
+            if (headX < 0 || headX >= tileCountX || headY < 0 || headY >= tileCountY) {
+                gameOver();
+                return;
+            }
+
+            // Перевірка колізій із самим собою
+            for (let i = 0; i < snake.length; i++) {
+                if (snake[i].x === headX && snake[i].y === headY) {
+                    gameOver();
+                    return;
+                }
+            }
+
+            // Додаємо нову голову
+            snake.unshift({ x: headX, y: headY });
+
+            // Перевірка, чи з'їли їжу
+            if (headX === foodX && headY === foodY) {
+                score += 10;
+                updateScore();
+                spawnFood();
+            } else {
+                // Якщо не з'їли, видаляємо хвіст (змійка рухається)
+                snake.pop();
+            }
+        }
+
+        // Відмальовка графіки
+        function draw() {
+            // Очищення екрану (малювання фону)
+            ctx.fillStyle = '#1a1a24';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Малювання сітки (для стилістики)
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.03)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < tileCountX; i++) {
+                ctx.beginPath();
+                ctx.moveTo(i * gridSize, 0);
+                ctx.lineTo(i * gridSize, canvas.height);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(0, i * gridSize);
+                ctx.lineTo(canvas.width, i * gridSize);
+                ctx.stroke();
+            }
+
+            // Малювання їжі (з неоновим світінням)
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ff0055';
+            ctx.fillStyle = '#ff0055';
+            ctx.beginPath();
+            ctx.arc(foodX * gridSize + gridSize / 2, foodY * gridSize + gridSize / 2, gridSize / 2.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Скидання тіней для змійки, щоб не перевантажувати рендер
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#00ffcc';
+
+            // Малювання змійки
+            for (let i = 0; i < snake.length; i++) {
+                // Голова світліша, тіло темніше
+                ctx.fillStyle = i === 0 ? '#00ffcc' : '#00b38f';
+                
+                // Робимо змійку трохи меншою за клітинку для створення зазорів
+                ctx.fillRect(snake[i].x * gridSize + 1, snake[i].y * gridSize + 1, gridSize - 2, gridSize - 2);
+            }
+            ctx.shadowBlur = 0; // Скидаємо світіння
+        }
+
+        // Генерація їжі в випадковому місці (не на змійці)
+        function spawnFood() {
+            let validPosition = false;
+            while (!validPosition) {
+                foodX = Math.floor(Math.random() * tileCountX);
+                foodY = Math.floor(Math.random() * tileCountY);
+                validPosition = true;
+                // Перевіряємо, чи не з'явилася їжа всередині змійки
+                for (let part of snake) {
+                    if (part.x === foodX && part.y === foodY) {
+                        validPosition = false;
+                        break;
+                    }
+                }
+            }
+        }
+
+        function updateScore() {
+            scoreElement.innerText = score;
+            if (score > highScore) {
+                highScore = score;
+                highScoreElement.innerText = highScore;
+                localStorage.setItem('snakeHighScore', highScore);
+            }
+        }
+
+        function gameOver() {
+            isGameOver = true;
+            finalScoreElement.innerText = score;
+            gameOverScreen.style.display = 'block';
+        }
+
+        function resetGame() {
+            initGame();
+        }
+
+        // --- УПРАВЛІННЯ ---
+
+        // Клавіатура
+        document.addEventListener('keydown', (e) => {
+            // Запобігаємо розвороту на 180 градусів
+            if (e.code === 'ArrowUp' && velocityY !== 1) { velocityX = 0; velocityY = -1; }
+            if (e.code === 'ArrowDown' && velocityY !== -1) { velocityX = 0; velocityY = 1; }
+            if (e.code === 'ArrowLeft' && velocityX !== 1) { velocityX = -1; velocityY = 0; }
+            if (e.code === 'ArrowRight' && velocityX !== -1) { velocityX = 1; velocityY = 0; }
+        });
+
+        // Свайпи (для мобільних та Telegram Web App)
+        let touchStartX = 0;
+        let touchStartY = 0;
+
+        document.addEventListener('touchstart', (e) => {
+            touchStartX = e.changedTouches[0].screenX;
+            touchStartY = e.changedTouches[0].screenY;
+        }, {passive: false});
+
+        document.addEventListener('touchend', (e) => {
+            let touchEndX = e.changedTouches[0].screenX;
+            let touchEndY = e.changedTouches[0].screenY;
+            handleSwipe(touchStartX, touchStartY, touchEndX, touchEndY);
+        }, {passive: false});
+
+        function handleSwipe(startX, startY, endX, endY) {
+            const dx = endX - startX;
+            const dy = endY - startY;
+            const absDx = Math.abs(dx);
+            const absDy = Math.abs(dy);
+
+            // Визначаємо, чи був це клік, чи реальний свайп (поріг 30px)
+            if (Math.max(absDx, absDy) > 30) {
+                if (absDx > absDy) {
+                    // Горизонтальний свайп
+                    if (dx > 0 && velocityX !== -1) { velocityX = 1; velocityY = 0; } // Вправо
+                    else if (dx < 0 && velocityX !== 1) { velocityX = -1; velocityY = 0; } // Вліво
+                } else {
+                    // Вертикальний свайп
+                    if (dy > 0 && velocityY !== -1) { velocityX = 0; velocityY = 1; } // Вниз
+                    else if (dy < 0 && velocityY !== 1) { velocityX = 0; velocityY = -1; } // Вгору
+                }
+            }
+        }
+
+        // Запуск
+        initGame();
+    </script>
+</body>
+</html>
